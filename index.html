@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<title>勤怠 カード読み取り</title>
+<!--
+  A26 勤怠管理アプリ ／ 事務所タブレット（Android）の内蔵 NFC でカードを読むページ
+  版: 2026-12-21 試し1
+
+  ・このページは GAS の外に置く（https で開ける場所）。GAS の画面は入れ子の枠の中で動くので、内蔵 NFC を使えないため。
+  ・このページがすること: カードのシリアル番号を読む → 中に出した A26 のタブレット画面へ、端末の中で渡す。
+  ・このページがしないこと: どこかのサーバへ送ること。番号・名前・打刻を覚えること。
+  ・A26 の URL はここに書かない。はじめの1回に画面で入れて、この端末にだけ覚えさせる。
+  ・使えるのは Android の Chrome だけ（iPad・パソコンは内蔵 NFC を使えない）。
+-->
+<style>
+  html,body{height:100%;margin:0}
+  body{font-family:system-ui,-apple-system,"Noto Sans JP","Yu Gothic UI",sans-serif;background:#f3f5f7;color:#1c2733;display:flex;flex-direction:column}
+  #bar{display:flex;align-items:center;gap:10px;padding:6px 12px;background:#12324d;color:#fff;font-size:16px;flex:none}
+  #bar b{font-size:17px}
+  #st{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #st.ok{color:#9fe3b0}#st.ng{color:#ffd0a8}
+  #bar button{font-size:15px;padding:6px 12px;border:1px solid #7f9bb3;border-radius:8px;background:#1d4668;color:#fff}
+  #app{flex:1;width:100%;border:0;background:#fff;display:none}
+  .box{max-width:640px;margin:24px auto;padding:20px;background:#fff;border-radius:14px;box-shadow:0 1px 4px rgba(0,0,0,.15);font-size:18px;line-height:1.7}
+  .box h2{margin:0 0 8px;font-size:22px}
+  .box input{width:100%;box-sizing:border-box;font-size:16px;padding:12px;border:2px solid #9db0c2;border-radius:10px}
+  .big{display:block;width:100%;margin-top:14px;padding:16px;font-size:22px;font-weight:700;border:0;border-radius:12px;background:#0b6bcb;color:#fff}
+  .warn{color:#b3261e;font-weight:700;min-height:1.7em}
+  .dim{color:#5b6b7b;font-size:15px}
+  #trial{display:none;position:fixed;right:8px;top:48px;width:min(92vw,460px);background:#fff;border:2px solid #12324d;border-radius:12px;padding:12px 14px;font-size:16px;line-height:1.6;box-shadow:0 4px 16px rgba(0,0,0,.3);z-index:9}
+  #trial table{width:100%;border-collapse:collapse}
+  #trial td{padding:4px 2px;border-bottom:1px solid #e3e8ed;vertical-align:top}
+  #trial td:first-child{width:46%;color:#5b6b7b}
+  #trial code{font-size:17px;word-break:break-all}
+  #trial button{font-size:15px;padding:8px 12px;margin:8px 8px 0 0;border:1px solid #9db0c2;border-radius:8px;background:#f3f5f7}
+</style>
+</head>
+<body>
+<div id="bar">
+  <b>勤怠 カード読み取り</b>
+  <span id="st">準備中…</span>
+  <button id="btTrial" type="button">試し</button>
+</div>
+
+<div id="setup" class="box" style="display:none">
+  <h2>はじめの設定</h2>
+  <div id="needUrl">
+    <div>勤怠アプリ（A26）の URL を貼ってください。<span class="dim">（https://script.google.com/ で始まり /exec で終わるもの）</span></div>
+    <input id="inUrl" type="url" inputmode="url" autocomplete="off" placeholder="https:&#47;&#47;script.google.com/…/exec">
+  </div>
+  <div class="warn" id="setMsg"></div>
+  <button id="btStart" class="big" type="button">カードの読み取りを始める</button>
+  <div class="dim" style="margin-top:10px">押すと「NFC を使ってよいか」を聞かれます。［許可］を選んでください。</div>
+</div>
+
+<iframe id="app" title="勤怠アプリ"></iframe>
+
+<div id="trial">
+  <b>試しの表示</b>
+  <table>
+    <tr><td>① 内蔵 NFC</td><td id="t1">–</td></tr>
+    <tr><td>② 読み取りの許可</td><td id="t2">–</td></tr>
+    <tr><td>③ 勤怠アプリからの合図</td><td id="t3">まだ</td></tr>
+    <tr><td>④ 最後に読んだ番号<br><span class="dim">そのまま</span></td><td><code id="t4">–</code></td></tr>
+    <tr><td><span class="dim">そろえた形</span></td><td><code id="t5">–</code></td></tr>
+    <tr><td>⑤ 勤怠アプリへ渡した</td><td id="t6">–</td></tr>
+  </table>
+  <button id="btUrl" type="button">URL を入れ直す</button>
+  <button id="btClose" type="button">閉じる</button>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var KEY = 'a26_nfc_app_url';
+  var URL_RE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[A-Za-z0-9.\-]+\/|macros\/)s\/[A-Za-z0-9_\-]+\/(?:exec|dev)$/;
+  var PEER_RE = /^https:\/\/[a-z0-9\-]+\.googleusercontent\.com$/;   // GAS の画面が動く枠の出どころ
+  var $ = function (id) { return document.getElementById(id); };
+  var appUrl = '', peer = null, reader = null, scanning = false, last = { card: '', at: 0 }, lock = null;
+
+  function st(text, cls) { var e = $('st'); e.textContent = text; e.className = cls || ''; }
+  function lsGet() { try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; } }
+  function lsSet(v) { try { if (v) localStorage.setItem(KEY, v); else localStorage.removeItem(KEY); } catch (e) {} }
+  function cleanUrl(s) { return String(s || '').trim().replace(/[?#].*$/, ''); }
+  function norm(s) { return String(s || '').replace(/[^0-9a-f]/gi, '').toUpperCase(); }
+  function tail(s) { return s.length > 4 ? '…' + s.slice(-4) : s; }
+
+  // --- A26 を中に出す ---
+  function openApp() {
+    var f = $('app');
+    f.src = appUrl + '?page=tablet';
+    f.style.display = 'block';
+    $('setup').style.display = 'none';
+  }
+
+  // --- A26 からの合図を受ける（A26 が先に声をかけ、こちらはその相手にだけ返す） ---
+  function inApp(w) {
+    var top = $('app').contentWindow;
+    try { for (var i = 0; w && i < 6; i++) { if (w === top) return true; if (w === w.parent) break; w = w.parent; } } catch (e) {}
+    return false;
+  }
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (!d || d.a26nfc !== 'hello') return;
+    if (!PEER_RE.test(e.origin) || !e.source || !inApp(e.source)) return;
+    peer = { win: e.source, origin: e.origin };
+    $('t3').textContent = '届いた ○';
+    try { peer.win.postMessage({ a26nfc: 'ready' }, peer.origin); } catch (x) {}
+  });
+
+  // --- カードを読んだとき ---
+  function onCard(raw) {
+    var card = norm(raw), now = Date.now();
+    $('t4').textContent = raw || '（空）';
+    $('t5').textContent = card || '（空）';
+    if (!card) { st('このカードは番号を読めません', 'ng'); return; }
+    if (card === last.card && now - last.at < 1500) return;      // 置きっぱなしの二重読みを止める
+    last = { card: card, at: now };
+    if (!peer) { $('t6').textContent = '渡せない（合図がまだ）'; st('読めた ' + tail(card) + '（勤怠アプリの受け口がまだ）', 'ng'); return; }
+    try {
+      peer.win.postMessage({ a26nfc: 'card', card: card }, peer.origin);
+      $('t6').textContent = '渡した ○ ' + new Date().toLocaleTimeString('ja-JP');
+      st('読めた ' + tail(card), 'ok');
+    } catch (x) { $('t6').textContent = '渡せなかった'; st('勤怠アプリへ渡せませんでした', 'ng'); }
+  }
+
+  // --- 内蔵 NFC ---
+  function hasNfc() { return 'NDEFReader' in window; }
+  function scan() {
+    if (scanning) return Promise.resolve();
+    reader = new window.NDEFReader();
+    reader.onreading = function (ev) { onCard(ev.serialNumber); };
+    reader.onreadingerror = function () { st('読めませんでした。もう一度かざしてください', 'ng'); };
+    return reader.scan().then(function () {
+      scanning = true;
+      $('t2').textContent = '許可された ○';
+      st('カードをタブレットの裏にかざしてください', 'ok');
+      keepAwake();
+    });
+  }
+  function keepAwake() {
+    if (!navigator.wakeLock || lock) return;
+    navigator.wakeLock.request('screen').then(function (l) { lock = l; l.addEventListener('release', function () { lock = null; }); }).catch(function () {});
+  }
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && scanning) keepAwake(); });
+
+  // --- はじめの設定 ---
+  function showSetup(msg) {
+    $('setup').style.display = 'block';
+    $('needUrl').style.display = appUrl ? 'none' : 'block';
+    $('setMsg').textContent = msg || '';
+  }
+  $('btStart').addEventListener('click', function () {
+    if (!appUrl) {
+      var u = cleanUrl($('inUrl').value);
+      if (!URL_RE.test(u)) { $('setMsg').textContent = 'URL の形がちがいます。https:\/\/script.google.com/ で始まり /exec で終わるものを貼ってください。'; return; }
+      appUrl = u; lsSet(u);
+    }
+    if (!hasNfc()) { openApp(); st('この端末は内蔵 NFC を使えません（Android の Chrome で開いてください）', 'ng'); return; }
+    scan().then(openApp, function (err) {
+      $('t2').textContent = '許可されていない';
+      showSetup(err && err.name === 'NotAllowedError'
+        ? 'NFC が許可されませんでした。アドレス欄の左のマーク →［権限］で NFC を許可してから、もう一度押してください。'
+        : 'NFC を始められませんでした。タブレットの設定で NFC が入になっているかを見てください。');
+    });
+  });
+  $('btTrial').addEventListener('click', function () { var t = $('trial'); t.style.display = t.style.display === 'block' ? 'none' : 'block'; });
+  $('btClose').addEventListener('click', function () { $('trial').style.display = 'none'; });
+  $('btUrl').addEventListener('click', function () {
+    lsSet(''); appUrl = ''; peer = null;
+    $('app').style.display = 'none'; $('app').removeAttribute('src'); $('trial').style.display = 'none';
+    $('t3').textContent = 'まだ';
+    showSetup(''); st('URL を入れ直してください', '');
+  });
+
+  // --- 始まり ---
+  (function boot() {
+    var q = '';
+    try { q = new URLSearchParams(location.search).get('app') || ''; } catch (e) {}
+    q = cleanUrl(q);
+    if (URL_RE.test(q)) { appUrl = q; lsSet(q); } else { var s = lsGet(); if (URL_RE.test(s)) appUrl = s; }
+    $('t1').textContent = hasNfc() ? '使える ○' : '使えない';
+    if (!appUrl) { showSetup(''); st('はじめの設定をしてください', ''); return; }
+    if (!hasNfc()) { openApp(); st('この端末は内蔵 NFC を使えません（Android の Chrome で開いてください）', 'ng'); return; }
+    // すでに許可されていれば、押さなくても始める
+    var p = navigator.permissions && navigator.permissions.query ? navigator.permissions.query({ name: 'nfc' }) : Promise.reject();
+    p.then(function (r) {
+      if (r.state === 'granted') return scan().then(openApp);
+      showSetup(''); st('［カードの読み取りを始める］を押してください', '');
+    }).catch(function () { showSetup(''); st('［カードの読み取りを始める］を押してください', ''); });
+  })();
+})();
+</script>
+</body>
+</html>
