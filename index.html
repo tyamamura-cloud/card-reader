@@ -5,10 +5,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#12324d">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
 <title>勤怠 カード読み取り</title>
 <!--
   A26 勤怠管理アプリ ／ 事務所タブレット（Android）の内蔵 NFC でカードを読むページ
-  版: 2026-12-21 試し1
+  版: 2026-12-22 試し2（アプリの形＝ホーム画面に追加すると URL の欄なしで開く・上の帯はふだん隠す）
 
   ・このページは GAS の外に置く（https で開ける場所）。GAS の画面は入れ子の枠の中で動くので、内蔵 NFC を使えないため。
   ・このページがすること: カードのシリアル番号を読む → 中に出した A26 のタブレット画面へ、端末の中で渡す。
@@ -24,6 +28,9 @@
   #st{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #st.ok{color:#9fe3b0}#st.ng{color:#ffd0a8}
   #bar button{font-size:15px;padding:6px 12px;border:1px solid #7f9bb3;border-radius:8px;background:#1d4668;color:#fff}
+  body.quiet #bar{display:none}
+  #dot{display:none;position:fixed;left:6px;bottom:6px;width:34px;height:34px;border-radius:50%;border:0;background:#12324d;color:#9fe3b0;font-size:16px;opacity:.35;z-index:8}
+  body.quiet #dot{display:block}
   #app{flex:1;width:100%;border:0;background:#fff;display:none}
   .box{max-width:640px;margin:24px auto;padding:20px;background:#fff;border-radius:14px;box-shadow:0 1px 4px rgba(0,0,0,.15);font-size:18px;line-height:1.7}
   .box h2{margin:0 0 8px;font-size:22px}
@@ -58,6 +65,7 @@
 </div>
 
 <iframe id="app" title="勤怠アプリ"></iframe>
+<button id="dot" type="button" aria-label="読み取りの帯を出す">●</button>
 
 <div id="trial">
   <b>試しの表示</b>
@@ -82,7 +90,11 @@
   var $ = function (id) { return document.getElementById(id); };
   var appUrl = '', peer = null, reader = null, scanning = false, last = { card: '', at: 0 }, lock = null;
 
-  function st(text, cls) { var e = $('st'); e.textContent = text; e.className = cls || ''; }
+  var showUntil = 0;
+  function st(text, cls) { var e = $('st'); e.textContent = text; e.className = cls || ''; if (cls === 'ng') peek(8000); }
+  /* 上の帯：カードを読める状態（NFC 読み取り中＋勤怠アプリとつながった）のあいだは隠す。左下の ● か、うまくいかないときに数秒だけ出す */
+  function quiet() { document.body.classList.toggle('quiet', !!(scanning && peer) && Date.now() >= showUntil && $('trial').style.display !== 'block'); }
+  function peek(ms) { showUntil = Date.now() + ms; quiet(); setTimeout(quiet, ms + 50); }
   function lsGet() { try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; } }
   function lsSet(v) { try { if (v) localStorage.setItem(KEY, v); else localStorage.removeItem(KEY); } catch (e) {} }
   function cleanUrl(s) { return String(s || '').trim().replace(/[?#].*$/, ''); }
@@ -110,6 +122,7 @@
     peer = { win: e.source, origin: e.origin };
     $('t3').textContent = '届いた ○';
     try { peer.win.postMessage({ a26nfc: 'ready' }, peer.origin); } catch (x) {}
+    quiet();
   });
 
   // --- カードを読んだとき ---
@@ -139,7 +152,7 @@
       scanning = true;
       $('t2').textContent = '許可された ○';
       st('カードをタブレットの裏にかざしてください', 'ok');
-      keepAwake();
+      keepAwake(); quiet();
     });
   }
   function keepAwake() {
@@ -168,10 +181,11 @@
         : 'NFC を始められませんでした。タブレットの設定で NFC が入になっているかを見てください。');
     });
   });
-  $('btTrial').addEventListener('click', function () { var t = $('trial'); t.style.display = t.style.display === 'block' ? 'none' : 'block'; });
-  $('btClose').addEventListener('click', function () { $('trial').style.display = 'none'; });
+  $('btTrial').addEventListener('click', function () { var t = $('trial'); t.style.display = t.style.display === 'block' ? 'none' : 'block'; quiet(); });
+  $('btClose').addEventListener('click', function () { $('trial').style.display = 'none'; quiet(); });
+  $('dot').addEventListener('click', function () { peek(10000); });
   $('btUrl').addEventListener('click', function () {
-    lsSet(''); appUrl = ''; peer = null;
+    lsSet(''); appUrl = ''; peer = null; quiet();
     $('app').style.display = 'none'; $('app').removeAttribute('src'); $('trial').style.display = 'none';
     $('t3').textContent = 'まだ';
     showSetup(''); st('URL を入れ直してください', '');
