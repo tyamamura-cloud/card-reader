@@ -12,7 +12,7 @@
 <title>勤怠 カード読み取り</title>
 <!--
   A26 勤怠管理アプリ ／ 事務所タブレット（Android）の内蔵 NFC でカードを読むページ
-  版: 2026-12-22 試し2（アプリの形＝ホーム画面に追加すると URL の欄なしで開く・上の帯はふだん隠す）
+  版: 2026-12-22 試し3（アプリの形・上の帯はふだん隠す・勤怠アプリに頼まれたら中を開き直す）
 
   ・このページは GAS の外に置く（https で開ける場所）。GAS の画面は入れ子の枠の中で動くので、内蔵 NFC を使えないため。
   ・このページがすること: カードのシリアル番号を読む → 中に出した A26 のタブレット画面へ、端末の中で渡す。
@@ -109,6 +109,12 @@
     $('setup').style.display = 'none';
   }
 
+  function reopen() {
+    peer = null; $('t3').textContent = 'まだ'; quiet();
+    var f = $('app'); f.src = 'about:blank';
+    setTimeout(openApp, 150);
+  }
+
   // --- A26 からの合図を受ける（A26 が先に声をかけ、こちらはその相手にだけ返す） ---
   function inApp(w) {
     var top = $('app').contentWindow;
@@ -117,8 +123,9 @@
   }
   window.addEventListener('message', function (e) {
     var d = e.data;
-    if (!d || d.a26nfc !== 'hello') return;
+    if (!d || (d.a26nfc !== 'hello' && d.a26nfc !== 'reload')) return;
     if (!PEER_RE.test(e.origin) || !e.source || !inApp(e.source)) return;
+    if (d.a26nfc === 'reload') { reopen(); return; }   /* 勤怠アプリが「開き直して」と頼んできた（枠の中では読み直せないため） */
     peer = { win: e.source, origin: e.origin };
     $('t3').textContent = '届いた ○';
     try { peer.win.postMessage({ a26nfc: 'ready' }, peer.origin); } catch (x) {}
