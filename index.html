@@ -12,7 +12,7 @@
 <title>勤怠 カード読み取り</title>
 <!--
   A26 勤怠管理アプリ ／ 事務所タブレット（Android）の内蔵 NFC でカードを読むページ
-  版: 2026-12-22 試し3（アプリの形・上の帯はふだん隠す・勤怠アプリに頼まれたら中を開き直す）
+  版: 2026-12-22 試し4（アプリの形・上の帯はふだん隠す・勤怠アプリに頼まれたら中を開き直す・保存済みの URL があれば ?app= を使わない）
 
   ・このページは GAS の外に置く（https で開ける場所）。GAS の画面は入れ子の枠の中で動くので、内蔵 NFC を使えないため。
   ・このページがすること: カードのシリアル番号を読む → 中に出した A26 のタブレット画面へ、端末の中で渡す。
@@ -203,7 +203,9 @@
     var q = '';
     try { q = new URLSearchParams(location.search).get('app') || ''; } catch (e) {}
     q = cleanUrl(q);
-    if (URL_RE.test(q)) { appUrl = q; lsSet(q); } else { var s = lsGet(); if (URL_RE.test(s)) appUrl = s; }
+    /* 試し4：保存済みの URL があるときは ?app= を使わない（リンクを1回開くだけで行き先が書き換わらないように）。変えるときは［試し］→［URL を入れ直す］ */
+    var s = lsGet();
+    if (URL_RE.test(s)) appUrl = s; else if (URL_RE.test(q)) { appUrl = q; lsSet(q); }
     $('t1').textContent = hasNfc() ? '使える ○' : '使えない';
     if (!appUrl) { showSetup(''); st('はじめの設定をしてください', ''); return; }
     if (!hasNfc()) { openApp(); st('この端末は内蔵 NFC を使えません（Android の Chrome で開いてください）', 'ng'); return; }
